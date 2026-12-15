@@ -1,0 +1,22 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: |
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          sips -s format png -z 1024 1024 icon.png --out Assets.xcassets/AppIcon.appiconset/icon.png
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+      - run: xcodegen
+      - run: xcodebuild -project Ping.xcodeproj -scheme Ping -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Ping.app Payload/
+          zip -r Ping.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ping-ipa
+          path: Ping.ipa

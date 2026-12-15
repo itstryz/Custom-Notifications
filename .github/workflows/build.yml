@@ -8,7 +8,7 @@ jobs:
       - run: brew install xcodegen
       - run: |
           mkdir -p Assets.xcassets/AppIcon.appiconset
-          sips -s format png -z 1024 1024 icon.png --out Assets.xcassets/AppIcon.appiconset/icon.png
+          sips -s format png -z 1024 1024 icon.png --out Assets.xcassets/AppIcon.appiconset/Icon.png
           echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
       - run: xcodegen
       - run: xcodebuild -project Ping.xcodeproj -scheme Ping -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

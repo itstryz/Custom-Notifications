@@ -35,6 +35,11 @@ struct ContentView: View {
     @State private var date = Date()
     @State private var count = 1
     @State private var gap = 5
+    @State private var random = true
+    @State private var nonstop = false
+    @State private var perDay = 5
+    @State private var from = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var to = Calendar.current.date(bySettingHour: 21, minute: 0, second: 0, of: Date()) ?? Date()
     @State private var photo: PhotosPickerItem?
     @State private var imageURL: URL?
     @State private var soundName: String?
@@ -65,9 +70,23 @@ struct ContentView: View {
                         }
                     }
                     card("Schedule", "clock.fill") {
-                        DatePicker("Start", selection: $date)
-                        Stepper("How many: \(count)", value: $count, in: 1...64)
-                        Stepper("Seconds apart: \(gap)", value: $gap, in: 1...3600)
+                        Toggle("Nonstop (64 an hour)", isOn: $nonstop)
+                        if !nonstop {
+                        Picker("Mode", selection: $random) {
+                            Text("Random").tag(true)
+                            Text("Exact time").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        if random {
+                            Stepper("Times a day: \(perDay)", value: $perDay, in: 1...30)
+                            DatePicker("From", selection: $from, displayedComponents: .hourAndMinute)
+                            DatePicker("Until", selection: $to, displayedComponents: .hourAndMinute)
+                        } else {
+                            DatePicker("Start", selection: $date)
+                            Stepper("How many: \(count)", value: $count, in: 1...64)
+                            Stepper("Seconds apart: \(gap)", value: $gap, in: 1...3600)
+                        }
+                        }
                     }
                     Button { Task { await schedule() } } label: {
                         Label("Schedule", systemImage: "paperplane.fill").font(.headline)
@@ -159,12 +178,38 @@ struct ContentView: View {
         guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else {
             status = "Turn on notifications for Ping in Settings"; return
         }
-        let free = 64 - (await center.pendingNotificationRequests()).count
-        let total = min(count, free)
-        guard total > 0 else { status = "Queue is full (64). Cancel some first."; return }
-        let start = max(date.timeIntervalSinceNow, 3)
+        // nonstop needs all 64 slots, so clear anything already waiting
+        if nonstop { center.removeAllPendingNotificationRequests() }
+        let free = nonstop ? 64 : 64 - (await center.pendingNotificationRequests()).count
+        guard free > 0 else { status = "Queue is full (64). Cancel some first."; return }
+        var times: [Date] = []
+        if nonstop {
+            times = Array(repeating: Date(), count: 64)
+        } else if random {
+            let cal = Calendar.current
+            let a = cal.dateComponents([.hour, .minute], from: from)
+            let b = cal.dateComponents([.hour, .minute], from: to)
+            let first = a.hour! * 60 + a.minute!
+            let last = b.hour! * 60 + b.minute!
+            guard last > first else { status = "Until must be later than From"; return }
+            // fill the free slots, one day after another
+            var day = cal.startOfDay(for: Date())
+            while times.count < free {
+                let today = (0..<perDay).compactMap { _ -> Date? in
+                    let minute = Int.random(in: first...last)
+                    return cal.date(bySettingHour: minute / 60, minute: minute % 60,
+                                    second: Int.random(in: 0..<60), of: day)
+                }
+                times += today.filter { $0.timeIntervalSinceNow > 3 }.sorted()
+                day = cal.date(byAdding: .day, value: 1, to: day)!
+            }
+            times = Array(times.prefix(free))
+        } else {
+            let start = max(date, Date().addingTimeInterval(3))
+            times = (0..<min(count, free)).map { start.addingTimeInterval(Double($0 * gap)) }
+        }
         var added = 0
-        for i in 0..<total {
+        for (i, time) in times.enumerated() {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = message
@@ -177,10 +222,18 @@ struct ContentView: View {
                     content.attachments = [file]
                 }
             }
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: start + Double(i * gap), repeats: false)
+            let trigger: UNNotificationTrigger
+            if nonstop {
+                // 64 slots spread over an hour, each repeating every hour
+                let offset = i * 3600 / 64
+                trigger = UNCalendarNotificationTrigger(
+                    dateMatching: DateComponents(minute: offset / 60, second: offset % 60), repeats: true)
+            } else {
+                trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(time.timeIntervalSinceNow, 1), repeats: false)
+            }
             let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger)
             if (try? await center.add(request)) != nil { added += 1 }
         }
-        status = "Scheduled \(added)"
+        status = nonstop ? "Nonstop on: \(added) an hour. Tap Cancel all to stop." : "Scheduled \(added), last one \(times.last!.formatted(date: .abbreviated, time: .shortened))"
     }
 }
